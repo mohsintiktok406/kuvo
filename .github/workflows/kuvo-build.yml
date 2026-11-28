@@ -1,0 +1,56 @@
+name: kuvo-build
+on:
+  workflow_dispatch:
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 175
+    container: debian:trixie
+    env:
+      DEBIAN_FRONTEND: noninteractive
+      ANDROID_HOME: /opt/android-sdk
+      ANDROID_NDK: /opt/android-sdk/ndk/30.0.16248370
+    steps:
+      - name: Install packages
+        working-directory: /
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends git ca-certificates curl unzip xz-utils bzip2 python3 build-essential clang lld ninja-build openjdk-21-jdk-headless
+      - uses: actions/checkout@v4
+        with:
+          repository: Comett1225/AbsentMotion
+          ref: v5.4.0
+          submodules: recursive
+      - name: Rebrand to Kuvo
+        run: |
+          sed -i 's|android:label="AbsentMotion"|android:label="Kuvo"|' android/src/main/AndroidManifest.xml
+          sed -i 's|applicationId = "app.absentmotion"|applicationId = "com.kuvo.app"|' android/build.gradle.kts
+          sed -i 's/AbsentMotion/Kuvo/g' shared/res/values/strings.xml
+          printf '%s\n' '<?xml version="1.0" encoding="utf-8"?>' '<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">' '<path android:fillColor="#0F0F12" android:pathData="M0,0h108v108h-108z"/>' '</vector>' > android/src/main/res/drawable/ic_launcher_background.xml
+          printf '%s\n' '<?xml version="1.0" encoding="utf-8"?>' '<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">' '<path android:fillColor="#1F8F7C" android:pathData="M32,40h20a4,4 0 0 1 0,8h-20a4,4 0 0 1 0,-8z"/>' '<path android:fillColor="#1F8F7C" android:pathData="M56,60h20a4,4 0 0 1 0,8h-20a4,4 0 0 1 0,-8z"/>' '<path android:fillColor="#2EE6C5" android:pathData="M52,30h4v50h-4z"/>' '<path android:fillColor="#FFFFFF" android:pathData="M54,22m-6,0a6,6 0 1 0 12,0a6,6 0 1 0 -12,0"/>' '</vector>' > android/src/main/res/drawable/ic_launcher_foreground.xml
+      - name: Install the Android SDK
+        run: |
+          mkdir -p "$ANDROID_HOME/cmdline-tools"
+          curl -fsSL -o /tmp/cmdline-tools.zip https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip
+          unzip -q /tmp/cmdline-tools.zip -d /tmp/cmdline-tools
+          mv /tmp/cmdline-tools/cmdline-tools "$ANDROID_HOME/cmdline-tools/latest"
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platform-tools" "platforms;android-37.0" "build-tools;37.0.0" "cmake;3.31.6" "ndk;30.0.16248370"
+      - name: Prepare the source
+        run: |
+          rm -rf third_party/whisper.cpp/models third_party/whisper.cpp/examples third_party/whisper.cpp/bindings third_party/ncnn/examples third_party/ncnn/benchmark third_party/ncnn/python third_party/ncnn/images
+          echo 'org.gradle.java.home=/usr/lib/jvm/java-21-openjdk-amd64' >> gradle.properties
+      - name: Signing key
+        run: |
+          keytool -genkeypair -keystore kuvo.jks -storepass kuvo1234 -keypass kuvo1234 -alias kuvo -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Kuvo"
+          printf 'storeFile=kuvo.jks\nstorePassword=kuvo1234\nkeyAlias=kuvo\nkeyPassword=kuvo1234\n' > signing.properties
+      - name: Build Skia
+        run: tools/build_skia.sh
+      - name: Build FFamp
+        run: third_party/FFamp/third_party/build_android.sh build/ffamp-android
+      - name: Build the APK
+        run: ./gradlew :app:assembleFossRelease --no-daemon
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Kuvo-apk
+          path: android/build/outputs/apk/foss/release/*.apk
