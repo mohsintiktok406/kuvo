@@ -54,7 +54,11 @@ internal fun EditorState.addKuvoWb(chunks: List<Chunk>, row: WbRow) {
     val words = (if (spoken.size >= chunks.size) spoken else chunks.flatMap { splitWords(it.text, it.startMs, it.endMs) })
         .map { if (KuvoBridge.roman) it.copy(text = RomanUrdu.convert(it.text)) else it }
     val total = maxOf(scene.totalTime, chunks.last().endMs + 500)
-    addSpecs(WbCaptions.specs(row, words, scene.width, scene.height, total), FontName.Default.xml)
+    // Urdu in its own script needs a Nastaliq font; Latin-script (Roman Urdu) keeps the template font.
+    val urdu = words.any { w -> w.text.any { it in '\u0600'..'\u06FF' } }
+    val specs = WbCaptions.specs(row, words, scene.width, scene.height, total)
+        .let { list -> if (urdu) list.map { if (it.kind == "text") it.copy(font = "googlefonts?name=Noto+Nastaliq+Urdu&weight=700") else it } else list }
+    addSpecs(specs, FontName.Default.xml)
 }
 
 private suspend fun EditorState.kuvoBeats(context: Context, layer: Layer): List<Int> {
@@ -72,7 +76,7 @@ private suspend fun EditorState.kuvoBeats(context: Context, layer: Layer): List<
     return beats.map { layer.startTime + it.roundToInt() }.filter { it in layer.startTime..layer.endTime }.distinct().also { fps.hashCode() }
 }
 
-private fun Scene.captionWordsFor(layer: Layer): List<WordT> =
+internal fun Scene.captionWordsFor(layer: Layer): List<WordT> =
     layers.filter { it.kind == "text" && (!it.label.startsWith("Kuvo") || it.label == "Kuvo Word") && it.startTime < layer.endTime && it.endTime > layer.startTime }
         .sortedBy { it.startTime }
         .flatMap { splitWords(it.content, it.startTime, it.endTime) }
@@ -96,22 +100,32 @@ suspend fun EditorState.kuvoAutoMotion(context: Context, style: MotionStyle, pul
     return plan.notes.joinToString() + hint
 }
 
-/** Puts one 3D model at the playhead. */
-fun EditorState.kuvoAddModel(model: Model3D, color: Int) {
-    val start = timeMs
-    val end = minOf(maxOf(scene.totalTime, start + 2000), start + 2400)
-    val size = minOf(scene.width, scene.height) * 0.28f
-    addSpecs(Models3D.specs(model, color, start, end, scene.width / 2f, scene.height * 0.38f, size, if (model.id == "cube" || model.id == "coin") 1f else 0f), FontName.Default.xml)
+internal fun EditorState.addLayers(layers: List<Layer>) {
+    if (layers.isEmpty()) return
+    edit { sc -> layers.fold(sc) { acc, l -> acc.add(l) } }
+    selectedId = null
+    frame = scene.frameAt(layers.first().startTime)
+    addOpen = false
 }
 
-/** Kuvo Auto 3D: reads what is said and the beats, then builds fitting 3D models on its own. */
-suspend fun EditorState.kuvoAutoModels(context: Context): String {
+/** Puts one real 3D model (built from code) at the playhead. */
+fun EditorState.kuvoAddSolid(context: Context, solid: Solid, color: Int) {
+    val start = timeMs
+    val end = minOf(maxOf(scene.totalTime, start + 2400), start + 2800)
+    val size = minOf(scene.width, scene.height) * 0.42f
+    addLayers(listOf(solidLayer(context, Placement(solid, color, start, end, scene.width / 2f, scene.height * 0.38f), size, 70f)))
+}
+
+/** Kuvo Auto 3D: reads what is said and the beats, then builds fitting real 3D models on its own. */
+suspend fun EditorState.kuvoAutoModels(context: Context, extra: Map<String, Solid> = emptyMap()): String {
     val layer = selectedId?.let(scene::layer)?.takeIf { it.soundUri != null } ?: return "Select a video clip first."
     val beats = try { kuvoBeats(context, layer) } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { emptyList() }
     val words = scene.captionWordsFor(layer)
-    val specs = Models3D.auto(words, beats, layer.endTime + 1, scene.width, scene.height)
-    if (specs.isEmpty()) return "No room for models. Try a longer clip."
-    addSpecs(specs, FontName.Default.xml)
+    val plan = SolidPlanner.plan(words, beats, layer.endTime + 1, scene.width, scene.height, extra = extra)
+    if (plan.isEmpty()) return "No room for models. Try a longer clip."
+    val size = minOf(scene.width, scene.height) * 0.42f
+    val layers = withContext(Dispatchers.IO) { plan.map { solidLayer(context, it, size, 70f) } }
+    addLayers(layers)
     val hint = if (words.isEmpty()) " Tip: run Auto Captions first so models match your words." else ""
-    return "Added ${specs.size} 3D models.$hint"
+    return "Added ${layers.size} 3D models.$hint"
 }

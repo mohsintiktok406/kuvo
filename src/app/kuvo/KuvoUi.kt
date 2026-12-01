@@ -19,7 +19,10 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.Text
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -39,6 +42,14 @@ import androidx.compose.ui.window.Dialog
 import app.absentmotion.editor.EditorState
 import app.absentmotion.ui.theme.Am
 import kotlinx.coroutines.launch
+
+@Composable
+private fun KField(value: String, hint: String, onChange: (String) -> Unit) {
+    Box(Modifier.fillMaxWidth().padding(bottom = 8.dp).clip(RoundedCornerShape(12.dp)).background(Am.PanelInset).padding(horizontal = 12.dp, vertical = 10.dp)) {
+        if (value.isEmpty()) Text(hint, color = Am.OnDark.copy(alpha = 0.45f), fontSize = 14.sp)
+        BasicTextField(value, onChange, Modifier.fillMaxWidth(), textStyle = TextStyle(color = Am.OnDark, fontSize = 14.sp), cursorBrush = SolidColor(Am.Accent))
+    }
+}
 
 @Composable
 private fun KChip(text: String, selected: Boolean, onClick: () -> Unit) {
@@ -106,22 +117,77 @@ fun KuvoSheet(state: EditorState, startPage: Int, onClose: () -> Unit) {
     var page by remember { mutableStateOf(startPage) }
     var style by remember { mutableStateOf(MotionStyle.entries.first()) }
     var pulse by remember { mutableStateOf(true) }
-    var model by remember { mutableStateOf(Models3D.all.first()) }
+    var model by remember { mutableStateOf(Solids.all.first()) }
     var color by remember { mutableStateOf(modelColors.first()) }
     var busy by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf("") }
+    var preset by remember { mutableStateOf(EditPreset.entries.first()) }
+    val saved = remember { Kaggle.saved(context) }
+    var kUser by remember { mutableStateOf(saved.first) }
+    var kKey by remember { mutableStateOf(saved.second) }
+    var aiText by remember { mutableStateOf("") }
     Dialog(onDismissRequest = onClose) {
         Column(
             Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(Am.SheetBg).padding(16.dp).verticalScroll(rememberScrollState()),
         ) {
             Text("Kuvo", color = Am.Accent, fontSize = 22.sp, fontWeight = FontWeight.Black)
             Spacer(Modifier.height(8.dp))
-            Row {
+            Row(Modifier.horizontalScroll(rememberScrollState())) {
+                KChip("Auto Edit", page == 3) { page = 3; message = "" }
                 KChip("Auto Motion", page == 1) { page = 1; message = "" }
                 KChip("3D Models", page == 2) { page = 2; message = "" }
+                KChip("AI (Kaggle)", page == 4) { page = 4; message = "" }
             }
             Spacer(Modifier.height(12.dp))
-            if (page == 1) {
+            if (page == 3) {
+                Text("Select your video clip, pick a look, tap Build. Kuvo adds motion graphics, a beat pulse and 3D objects on your words. For keyword pop-ups, run Auto Captions first.", color = Am.OnDark, fontSize = 13.sp)
+                Spacer(Modifier.height(8.dp))
+                Row(Modifier.horizontalScroll(rememberScrollState())) {
+                    for (p in EditPreset.entries) KChip(p.title, p == preset) { preset = p }
+                }
+                Text(preset.about, color = Am.OnDark, fontSize = 12.sp)
+                Spacer(Modifier.height(8.dp))
+                KChip(if (busy) "Working..." else "Build my edit", true) {
+                    if (!busy) {
+                        busy = true
+                        state.playing = false
+                        scope.launch {
+                            message = try { state.kuvoAutoEdit(context, preset) } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { "Could not finish: " + (e.message ?: "unknown error") }
+                            busy = false
+                        }
+                    }
+                }
+            } else if (page == 4) {
+                Text("Optional. Uses your own free Kaggle account and its GPU. Nothing runs until you tap a button, and each job can take several minutes.", color = Am.OnDark, fontSize = 13.sp)
+                Spacer(Modifier.height(8.dp))
+                KField(kUser, "Kaggle username") { kUser = it }
+                KField(kKey, "Kaggle key") { kKey = it }
+                KChip("Save account", false) { Kaggle.save(context, kUser, kKey); message = "Saved on this phone." }
+                Spacer(Modifier.height(8.dp))
+                KField(aiText, "What to make (for example: red sports car) or how to edit") { aiText = it }
+                Row(Modifier.horizontalScroll(rememberScrollState())) {
+                    KChip(if (busy) "Working..." else "AI 3D model", true) {
+                        if (!busy) {
+                            busy = true
+                            state.playing = false
+                            scope.launch {
+                                message = try { Kaggle.save(context, kUser, kKey); state.kuvoAi3d(context, aiText) { message = it } } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { "Could not finish: " + (e.message ?: "unknown error") }
+                                busy = false
+                            }
+                        }
+                    }
+                    KChip(if (busy) "Working..." else "AI Edit", false) {
+                        if (!busy) {
+                            busy = true
+                            state.playing = false
+                            scope.launch {
+                                message = try { Kaggle.save(context, kUser, kKey); state.kuvoAiEdit(context, aiText) { message = it } } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { "Could not finish: " + (e.message ?: "unknown error") }
+                                busy = false
+                            }
+                        }
+                    }
+                }
+            } else if (page == 1) {
                 Text("Kuvo listens to the beat and your captions, then builds pops, rings, lines and a beat pulse on its own.", color = Am.OnDark, fontSize = 13.sp)
                 Spacer(Modifier.height(8.dp))
                 Row(Modifier.horizontalScroll(rememberScrollState())) {
@@ -140,10 +206,10 @@ fun KuvoSheet(state: EditorState, startPage: Int, onClose: () -> Unit) {
                     }
                 }
             } else {
-                Text("3D models are built from code with real 3D effects: extrude, cube, cylinder, bevel.", color = Am.OnDark, fontSize = 13.sp)
+                Text("Real 3D models built from code. They rotate and catch light like a real object. Pick one, or let Kuvo choose from your words.", color = Am.OnDark, fontSize = 13.sp)
                 Spacer(Modifier.height(8.dp))
                 Row(Modifier.horizontalScroll(rememberScrollState())) {
-                    for (m in Models3D.all) KChip(m.name, m == model) { model = m }
+                    for (m in Solids.all) KChip(m.name, m == model) { model = m }
                 }
                 Row(Modifier.padding(vertical = 8.dp)) {
                     for (c in modelColors) {
@@ -154,7 +220,7 @@ fun KuvoSheet(state: EditorState, startPage: Int, onClose: () -> Unit) {
                     }
                 }
                 Row {
-                    KChip("Add at playhead", true) { state.kuvoAddModel(model, color.toInt()); message = "Added ${model.name}." }
+                    KChip("Add at playhead", true) { state.kuvoAddSolid(context, model, color.toInt()); message = "Added ${model.name}." }
                     KChip(if (busy) "Working..." else "Auto 3D from video", false) {
                         if (!busy) {
                             busy = true
