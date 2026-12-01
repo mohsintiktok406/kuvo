@@ -21,13 +21,11 @@ jobs:
           repository: Comett1225/AbsentMotion
           ref: v5.4.0
           submodules: recursive
-      - name: Rebrand to Kuvo
-        run: |
-          sed -i 's|android:label="AbsentMotion"|android:label="Kuvo"|' android/src/main/AndroidManifest.xml
-          sed -i 's|applicationId = "app.absentmotion"|applicationId = "com.kuvo.app"|' android/build.gradle.kts
-          sed -i 's/AbsentMotion/Kuvo/g' shared/res/values/strings.xml
-          printf '%s\n' '<?xml version="1.0" encoding="utf-8"?>' '<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">' '<path android:fillColor="#0F0F12" android:pathData="M0,0h108v108h-108z"/>' '</vector>' > android/src/main/res/drawable/ic_launcher_background.xml
-          printf '%s\n' '<?xml version="1.0" encoding="utf-8"?>' '<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">' '<path android:fillColor="#1F8F7C" android:pathData="M32,40h20a4,4 0 0 1 0,8h-20a4,4 0 0 1 0,-8z"/>' '<path android:fillColor="#1F8F7C" android:pathData="M56,60h20a4,4 0 0 1 0,8h-20a4,4 0 0 1 0,-8z"/>' '<path android:fillColor="#2EE6C5" android:pathData="M52,30h4v50h-4z"/>' '<path android:fillColor="#FFFFFF" android:pathData="M54,22m-6,0a6,6 0 1 0 12,0a6,6 0 1 0 -12,0"/>' '</vector>' > android/src/main/res/drawable/ic_launcher_foreground.xml
+      - uses: actions/checkout@v4
+        with:
+          path: kuvo-src
+      - name: Apply Kuvo (templates, 3D, motion, branding)
+        run: python3 kuvo-src/patch.py . kuvo-src/src
       - name: Install the Android SDK
         run: |
           mkdir -p "$ANDROID_HOME/cmdline-tools"
@@ -44,6 +42,11 @@ jobs:
         run: |
           keytool -genkeypair -keystore kuvo.jks -storepass kuvo1234 -keypass kuvo1234 -alias kuvo -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Kuvo"
           printf 'storeFile=kuvo.jks\nstorePassword=kuvo1234\nkeyAlias=kuvo\nkeyPassword=kuvo1234\n' > signing.properties
+      - name: Quick Kotlin check (shows code errors early)
+        run: |
+          ./gradlew :app:compileFossReleaseKotlin --no-daemon > /tmp/kcheck.log 2>&1 || true
+          grep -E '^e: |FAILED|BUILD' /tmp/kcheck.log | head -80
+          if grep -q '^e: ' /tmp/kcheck.log; then echo 'KUVO CODE ERRORS FOUND (see lines above)'; exit 1; fi
       - name: Build Skia
         run: tools/build_skia.sh
       - name: Build FFamp
